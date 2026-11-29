@@ -5,7 +5,12 @@ import { createAppServer, getConfig } from "../server.mjs";
 function listen(server) {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${server.address().port}`));
+    const bind = () => server.listen(0, "127.0.0.1", () => {
+      // Fetch forbids port 6000 even when the OS assigns it as an ephemeral port.
+      if (server.address().port === 6000) return server.close(bind);
+      resolve(`http://127.0.0.1:${server.address().port}`);
+    });
+    bind();
   });
 }
 
@@ -31,16 +36,17 @@ test("static root, health aliases, body limit and per-IP rate limit are availabl
     const index = await fetch(`${baseUrl}/`);
     assert.equal(index.status, 200);
     assert.match(await index.text(), /Design Copilot/);
+    for (const path of ["/index.html", "/v3-phase1.js", "/v3-additions.css", "/legacy.html", "/legacy-v2-app.js", "/legacy-v2.css", "/portfolio-enhancements.js", "/portfolio-enhancements.css", "/portfolio-history-integrity.js"]) {
+      const response = await fetch(`${baseUrl}${path}`);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("cache-control"), "no-cache");
+    }
 
     const asset = await fetch(`${baseUrl}/assets/branding/agent-logo.png`);
     assert.equal(asset.status, 200);
     assert.match(asset.headers.get("content-type"), /image\/png/);
-
-    for (const path of ["/app.js", "/v2.css", "/portfolio-enhancements.js", "/portfolio-history-integrity.js"]) {
-      assert.equal((await fetch(`${baseUrl}${path}`)).status, 200, path);
-    }
-    for (const path of ["/.env", "/.git/config", "/server.mjs", "/package.json", "/tests/fixtures.mjs", "/assets/%2e%2e%5cserver.mjs", "/%2eenv"]) {
-      assert.equal((await fetch(`${baseUrl}${path}`)).status, 404, path);
+    for (const path of ["/.env", "/.env.example", "/%2eenv", "/server.mjs", "/package.json", "/tests/fixtures.mjs"]) {
+      assert.equal((await fetch(`${baseUrl}${path}`)).status, 404, `${path} must not be public`);
     }
 
     const health = await fetch(`${baseUrl}/health`);

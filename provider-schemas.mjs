@@ -22,7 +22,130 @@ export const briefSchema = strictObject({
   missingContext: stringArray(0, 3),
 });
 
+export const v3SharedContentSchema = strictObject({
+  brand: { type: "string" },
+  eyebrow: { type: "string" },
+  title: { type: "string" },
+  subtitle: { type: "string" },
+  primaryAction: { type: "string" },
+  secondaryAction: { type: "string" },
+  supportingItems: {
+    type: "array",
+    minItems: 3,
+    maxItems: 3,
+    items: strictObject({ label: { type: "string" }, value: { type: "string" } }),
+  },
+  navigation: stringArray(3, 3),
+});
+
+export const v3DirectionSchema = strictObject({
+  id: { type: "string", enum: ["direction-a", "direction-b"] },
+  name: { type: "string" },
+  principle: { type: "string" },
+  suitableFor: { type: "string" },
+  changed: stringArray(3, 5),
+  tradeoff: { type: "string" },
+  visual: strictObject({
+    layout: { type: "string", enum: ["focus-stack", "editorial-grid"] },
+    typeScale: { type: "string", enum: ["calm", "expressive"] },
+    spacing: { type: "string", enum: ["compact", "airy"] },
+    colorSystem: { type: "string", enum: ["warm-neutral", "cool-contrast"] },
+    surface: { type: "string", enum: ["soft-cards", "flat-sections"] },
+    alignment: { type: "string", enum: ["left", "center"] },
+  }),
+});
+
+export const v3HomeArtifactSchema = strictObject({
+  sharedContent: v3SharedContentSchema,
+  direction: v3DirectionSchema,
+});
+
 export const schemas = {
+  analyzeReferenceImage: {
+    name: "reference_image_analysis",
+    schema: strictObject({ colors: stringArray(0, 5), typography: stringArray(0, 4), layout: stringArray(0, 4), limitations: stringArray(1, 4) }),
+  },
+  generateDesignPlan: {
+    name: "v3_design_plan",
+    schema: strictObject({
+      summary: { type: "string" },
+      insights: {
+        type: "array",
+        minItems: 3,
+        maxItems: 6,
+        items: strictObject({
+          statement: { type: "string" },
+          basis: { type: "string", enum: ["input", "assumption"] },
+          evidence: { type: "string" },
+        }),
+      },
+      principles: {
+        type: "array",
+        minItems: 3,
+        maxItems: 5,
+        items: strictObject({ title: { type: "string" }, detail: { type: "string" } }),
+      },
+      flow: stringArray(4, 8),
+      screen: strictObject({
+        name: { type: "string" },
+        purpose: { type: "string" },
+        primaryAction: { type: "string" },
+        sections: stringArray(3, 6),
+      }),
+      constraints: stringArray(2, 6),
+    }),
+  },
+  generateDirections: {
+    name: "v3_home_directions",
+    schema: strictObject({
+      sharedContent: v3SharedContentSchema,
+      directions: {
+        type: "array",
+        minItems: 2,
+        maxItems: 2,
+        items: v3DirectionSchema,
+      },
+    }),
+  },
+  previewDirectionRevision: {
+    name: "v3_revision_preview",
+    schema: strictObject({
+      target: { type: "string", enum: ["title", "primaryAction", "cardText", "layout", "spacing", "color"] },
+      scope: stringArray(1, 4),
+      changes: {
+        type: "array",
+        minItems: 1,
+        maxItems: 4,
+        items: strictObject({ path: { type: "string" }, before: { type: "string" }, after: { type: "string" } }),
+      },
+      candidate: v3HomeArtifactSchema,
+      rationale: { type: "string" },
+      benefit: { type: "string" },
+      tradeoff: { type: "string" },
+    }),
+  },
+  reviewDirection: {
+    name: "v3_direction_review",
+    schema: strictObject({
+      summary: { type: "string" },
+      items: {
+        type: "array",
+        minItems: 3,
+        maxItems: 8,
+        items: strictObject({
+          id: { type: "string" },
+          type: { type: "string", enum: ["constraint", "assumption", "aesthetic"] },
+          status: { type: "string", enum: ["open", "pass", "resolved"] },
+          title: { type: "string" },
+          observation: { type: "string" },
+          basis: { type: "string" },
+          benefit: { type: "string" },
+          tradeoff: { type: "string" },
+          recommendation: { type: "string" },
+        }),
+      },
+    }),
+  },
   understandProject: {
     name: "project_understanding",
     schema: strictObject({

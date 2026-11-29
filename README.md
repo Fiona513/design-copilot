@@ -1,66 +1,68 @@
-# Design Copilot V2.1 — Real AI Integration
+# Design Copilot V3 Phase 1 — Preserved UI
 
-V2.1 在 V2 Functional MVP 的三栏工作区和原有任务状态机上接入真实 LLM。没有新增页面，也没有改变 Brief → Approval → Generate → Review → Apply Fix → Re-review → Complete 的 Golden Path。
+这是基于 V2.1 原工作台模板的增量版本。顶部栏、三栏布局、原配色、字体、间距、表单和基础视觉文件保持不变；V3 只增加设计意图、方向比较、候选预览、版本采用和分类复查。
 
-## 运行
+## 启动
 
-需要 Node.js 20 或更高版本。
+需要 Node.js 20 或以上版本。在项目根目录运行：
 
-1. 将 `.env.example` 复制为 `.env`。
-2. 在 `.env` 中填写服务端环境变量 `OPENAI_API_KEY`。
-3. 在本目录运行 `npm start`。
-4. 打开 `http://127.0.0.1:3000`（或你设置的 `PORT`）。
+```powershell
+npm start
+```
 
-不要直接双击 `index.html` 期待真实 AI：真实模型请求只能通过本地 API proxy 发出。没有启动 proxy 或没有配置 Key 时，前端会明确显示 fallback 状态并使用 `LocalDemoProvider`。
+默认访问 `http://127.0.0.1:3000`。无需密钥时，在原项目表单底部的 Provider 中选择“本地演示”；演示数据会明确标注，不会冒充真实模型结果。
 
-## 模型配置
+## 真实模型
 
-`.env` 支持：
+复制 `.env.example` 为 `.env`，配置：
 
-```dotenv
+```ini
 OPENAI_API_KEY=
 OPENAI_MODEL=gpt-5-mini
-PORT=3000
-HOST=0.0.0.0
+OPENAI_BASE_URL=https://api.openai.com/v1
 AI_PROVIDER=llm
-OPENAI_TIMEOUT_MS=60000
-OPENAI_MAX_OUTPUT_TOKENS=5000
-AI_RATE_LIMIT_PER_MINUTE=30
 ```
 
-- `OPENAI_API_KEY` 只由 `server.mjs` 读取，不会进入浏览器 bundle、localStorage 或导出 JSON。
-- `OPENAI_MODEL` 默认是支持 Responses API 与 Structured Outputs 的 `gpt-5-mini`。可替换为同样支持严格 JSON Schema 输出的模型。
-- `AI_PROVIDER=local` 会有意跳过真实模型，运行 Local Demo 模式。
-- 服务绑定 `0.0.0.0`，优先使用 Render 注入的 `PORT`，本地默认 `3000`；API 路由为 `POST /api/agent`，健康检查为 `GET /health` 或 `GET /api/health`。
-- 公开 API 默认按 IP 每分钟限制 30 次、单次请求体最多 1 MB、模型超时 60 秒、最多输出 5,000 tokens；可通过环境变量收紧限制。
+变量名沿用原项目，可指向 DeepSeek 等 OpenAI-compatible 服务。API Key 只由 `server.mjs` 从服务端环境读取。
 
-## Provider architecture
+DeepSeek 示例：`OPENAI_BASE_URL=https://api.deepseek.com`、`OPENAI_MODEL=deepseek-flash`。图片分析要求模型支持图片输入；DeepSeek Flash 使用 Chat Completions 的图片输入格式。图片仅在用户点击分析时发送给配置的模型服务，大小上限 600,000 字节；原图不存入项目历史，识别出的文字和勾选项会保存在本地项目中。本机未配置真实密钥，尚未验证真实模型输出质量。
 
-```text
-AgentRuntime
-└── ProviderGateway
-    ├── LLMProvider → /api/agent → OpenAI Responses API
-    └── LocalDemoProvider (fallback / demo mode)
+## V3 增量流程
+
+1. 使用原项目表单输入需求或选择原有 Preset。
+2. 在 Project Context 中编辑设计意图。
+3. 查看并修改合并后的设计计划；没有研究证据的洞察标记为待验证假设。
+4. 比较共享相同内容和任务的两个移动首页方向。
+5. 采用一个方向后，局部修改先进入候选预览。
+6. 用户应用后才产生新版本；支持放弃和撤销。
+7. 在体验模式中尝试首页主任务、卡片和导航；这些是明确标注的模拟交互，不会执行真实业务。
+8. 对照目标复查约束、假设和审美建议，并记录保留理由。
+9. 用户确定版本不代表全部检查通过，未解决项会保留到历史。
+
+## 原模板保护
+
+- `styles.css`、`calibration.css`、`v2.css` 与原 V2.1 逐字节一致。
+- `index.html` 保留原工作台结构，增加 V3 资源引用和原版 V2.1 入口。
+- 原 `app.js` 保留，V3 控制器存在时只跳过重复事件绑定。
+- 窄窗口增加必要的布局适配；桌面基础样式文件保持原样。
+- V3 使用独立 localStorage key，不覆盖 V2 项目与历史。
+
+## 验证
+
+```powershell
+pnpm run check
 ```
 
-真实模型节点包括：Requirement Understanding、Missing Context、User Insight、Experience Principles、User Flow、Screen Structure、Prototype 内容、AI Review、Ask Agent、Regenerate、Apply Fix 和 Re-review。
+最近一次自动回归 31/31 通过（包括模拟首页主任务、卡片和导航的交互以及已接受版本不变的检查）。真实视觉模型、全流程性能及完整键盘无障碍仍需实际验收。
 
-每个节点都有独立的严格 JSON Schema。Proxy 会解析并校验模型结果；无效 JSON、Schema 不匹配或缺少 Review 六类检查时自动重试一次。仍失败则返回安全错误，前端不会把失败响应写入 Task State，并提供 Retry AI / Use Local Demo。
+## 截图
 
-## 状态与人工决策
+- `baseline-v2-template.png`：原 V2.1 初始模板基准。
+- `preview-v3-preserved-template.png`：修正版初始页。
+- `preview-v3-preserved-directions.png`：两种首页方向。
+- `preview-v3-preserved-revision.png`：未应用候选。
+- `preview-v3-preserved-complete.png`：保留真实未解决项的完成状态。
 
-V2 的 `project / brief / context / missingContext / plan / currentStep / outputs / reviews / iterations / history / status` 结构保持不变。模型结果只在校验成功后提交。Approval、Replan、Apply Fix、Stop/Resume、History、localStorage 与 JSON Export 仍由原状态机控制。
+以上截图是早期记录，不代表最新手机预览或窗口适配。
 
-- Ask Agent 使用当前 Project Context、当前完整 Artifact 和用户指令，返回完整替换 Artifact。
-- Regenerate 每次重新调用 Provider，不复用固定返回。
-- Apply Fix 把 Review Issue 作为修改指令生成完整 Prototype V2，然后 Re-review。
-- Stop 使用 `AbortController` 取消请求和 runtime token 防止迟到响应写入。
-- 不请求或显示 Chain of Thought。
-
-## 测试
-
-```bash
-npm test
-```
-
-测试覆盖 ADHD 儿童阅读与跨境电商运营后台两个明显不同的输入、完整 Golden Path、结构化请求、Missing Context、Ask Agent、Regenerate、Apply Fix、Re-review、History、Stop、安全错误、无效 JSON 重试和 Local fallback。
+详见“修改说明.md”“测试结果.md”和“尚未完成事项.md”。
