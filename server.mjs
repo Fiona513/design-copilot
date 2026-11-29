@@ -412,7 +412,7 @@ async function serveStatic(request, response, rootDir) {
     return;
   }
   const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-  const publicFiles = new Set(["index.html", "legacy.html", "app.js", "legacy-v2-app.js", "v3-phase1.js", "styles.css", "calibration.css", "v2.css", "legacy-v2.css", "v3-additions.css", "portfolio-enhancements.css", "portfolio-enhancements.js", "portfolio-history-integrity.js"]);
+  const publicFiles = new Set(["index.html", "v3.html", "legacy.html", "app.js", "v3-legacy-app.js", "legacy-v2-app.js", "v3-phase1.js", "styles.css", "calibration.css", "v2.css", "legacy-v2.css", "v3-additions.css", "portfolio-enhancements.css", "portfolio-enhancements.js", "portfolio-history-integrity.js"]);
   const publicAsset = /^assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:png|jpe?g|svg)$/i.test(relative);
   if (!publicFiles.has(relative) && !publicAsset) {
     sendJson(response, 404, { ok: false, error: { code: "NOT_FOUND", message: "File not found." } });

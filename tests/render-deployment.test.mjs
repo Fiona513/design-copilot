@@ -36,7 +36,7 @@ test("static root, health aliases, body limit and per-IP rate limit are availabl
     const index = await fetch(`${baseUrl}/`);
     assert.equal(index.status, 200);
     assert.match(await index.text(), /Design Copilot/);
-    for (const path of ["/index.html", "/v3-phase1.js", "/v3-additions.css", "/legacy.html", "/legacy-v2-app.js", "/legacy-v2.css", "/portfolio-enhancements.js", "/portfolio-enhancements.css", "/portfolio-history-integrity.js"]) {
+    for (const path of ["/index.html", "/v3.html", "/v3-legacy-app.js", "/v3-phase1.js", "/v3-additions.css", "/legacy.html", "/legacy-v2-app.js", "/legacy-v2.css", "/portfolio-enhancements.js", "/portfolio-enhancements.css", "/portfolio-history-integrity.js"]) {
       const response = await fetch(`${baseUrl}${path}`);
       assert.equal(response.status, 200);
       assert.equal(response.headers.get("cache-control"), "no-cache");
