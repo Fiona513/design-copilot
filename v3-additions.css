@@ -328,3 +328,13 @@
   .accepted-layout { grid-template-columns: minmax(0, 1fr); }
   .candidate-actions { flex-wrap: wrap; }
 }
+
+/* Additional optional color directions; original defaults remain unchanged. */
+.v3-original-phone.color-earth-sage .continue-card { background: #d9e8d9; color: #183b2b; }
+.v3-original-phone.color-earth-sage .continue-card button:not(.selectable-title) { background: #205e43; color: #fff; }
+.v3-original-phone.color-vivid-coral .continue-card { background: #ffe1d7; color: #512b27; }
+.v3-original-phone.color-vivid-coral .continue-card button:not(.selectable-title) { background: #9e3528; color: #fff; }
+
+/* Task controls remain within the existing phone mockup. */
+.v3-original-phone .experience-step button { min-width: 44px; min-height: 30px; margin: 4px 4px 0 0; }
+.v3-original-phone .experience-step button:focus-visible { outline: 2px solid #2356b6; outline-offset: 2px; }

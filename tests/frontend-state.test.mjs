@@ -322,7 +322,11 @@ describe("Design Copilot V3 decision flow", () => {
     assert.match(h.dom["#canvas-content"].innerHTML, /data-action="experience-start"/);
     assert.doesNotMatch(h.dom["#canvas-content"].innerHTML, /这是导航体验示例/);
     clickAction(h, "experience-start");
-    assert.match(h.dom["#canvas-content"].innerHTML, /不会提交真实数据/);
+    assert.match(h.dom["#canvas-content"].innerHTML, /模拟步骤 1/);
+    clickAction(h, "experience-next");
+    assert.match(h.dom["#canvas-content"].innerHTML, /模拟步骤 2/);
+    clickAction(h, "experience-previous");
+    assert.match(h.dom["#canvas-content"].innerHTML, /模拟步骤 1/);
     assert.deepEqual(h.debug.getState().currentVersion, before);
   });
 

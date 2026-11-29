@@ -77,3 +77,27 @@ test("static root, health aliases, body limit and per-IP rate limit are availabl
     await close(bodyLimitServer);
   }
 });
+
+
+test("caller-controlled forwarded IP cannot evade rate limits", async () => {
+  for (const render of [false, true]) {
+    const server = createAppServer({ env: { AI_RATE_LIMIT_PER_MINUTE: "1", ...(render ? { RENDER: "true" } : {}) } });
+    const baseUrl = await listen(server);
+    try {
+      const post = (header) => fetch(baseUrl + "/api/agent", { method: "POST", headers: { "Content-Type": "application/json", "X-Forwarded-For": header }, body: JSON.stringify({ operation: "generateInsights", payload: {} }) });
+      assert.equal((await post("192.0.2.1, 198.51.100.7")).status, 503);
+      assert.equal((await post("192.0.2.2, 198.51.100.7")).status, 429);
+    } finally { await close(server); }
+  }
+});
+
+test("global budget limits requests even across distinct forwarded addresses", async () => {
+  const server = createAppServer({ env: { RENDER: "true", AI_RATE_LIMIT_PER_MINUTE: "10", AI_GLOBAL_RATE_LIMIT_PER_MINUTE: "2" } });
+  const baseUrl = await listen(server);
+  try {
+    for (const [index, expected] of [503, 503, 429].entries()) {
+      const response = await fetch(baseUrl + "/api/agent", { method: "POST", headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100." + (index + 1) }, body: JSON.stringify({ operation: "generateInsights", payload: {} }) });
+      assert.equal(response.status, expected);
+    }
+  } finally { await close(server); }
+});
