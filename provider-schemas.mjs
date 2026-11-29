@@ -49,7 +49,7 @@ export const v3DirectionSchema = strictObject({
     layout: { type: "string", enum: ["focus-stack", "editorial-grid"] },
     typeScale: { type: "string", enum: ["calm", "expressive"] },
     spacing: { type: "string", enum: ["compact", "airy"] },
-    colorSystem: { type: "string", enum: ["warm-neutral", "cool-contrast"] },
+    colorSystem: { type: "string", enum: ["warm-neutral", "cool-contrast", "earth-sage", "vivid-coral"] },
     surface: { type: "string", enum: ["soft-cards", "flat-sections"] },
     alignment: { type: "string", enum: ["left", "center"] },
   }),

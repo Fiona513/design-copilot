@@ -61,7 +61,7 @@
     "direction.visual.colorSystem": "色彩系统", "direction.visual.typeScale": "字体层级",
     "direction.visual.surface": "内容分区", "direction.visual.alignment": "对齐方式",
   };
-  const VISUAL_LABELS = { "focus-stack": "纵向聚焦", "editorial-grid": "编辑式分区", airy: "宽松", compact: "紧凑", "warm-neutral": "暖中性色", "cool-contrast": "冷色对比", calm: "克制", expressive: "鲜明", "soft-cards": "柔和卡片", "flat-sections": "平面分区", left: "左对齐", center: "居中" };
+  const VISUAL_LABELS = { "focus-stack": "纵向聚焦", "editorial-grid": "编辑式分区", airy: "宽松", compact: "紧凑", "warm-neutral": "暖中性色", "cool-contrast": "冷色对比", "earth-sage": "自然鼠尾草绿", "vivid-coral": "活力珊瑚色", calm: "克制", expressive: "鲜明", "soft-cards": "柔和卡片", "flat-sections": "平面分区", left: "左对齐", center: "居中" };
   const changeLabel = (path) => CHANGE_LABELS[path] || "设计属性";
   const changeValue = (path, value) => path.startsWith("direction.visual.") ? (VISUAL_LABELS[value] || value) : value;
   const formatTime = (value = new Date().toISOString()) => new Date(value).toLocaleString("zh-CN", { hour12: false });
@@ -362,6 +362,7 @@
   let retryTask = null;
   let prototypeExperience = false;
   let prototypeTaskStarted = false;
+  let prototypeTaskStep = 0;
   let prototypeDetail = null;
   let referenceAnalysis = state.referenceVisual?.analysis || null;
   let referenceFile = null;
@@ -391,6 +392,7 @@
     referenceBusy = false;
     prototypeExperience = false;
     prototypeTaskStarted = false;
+    prototypeTaskStep = 0;
     prototypeDetail = null;
     state = normalizeVersions(next);
     referenceAnalysis = state.referenceVisual?.analysis || null;
@@ -826,7 +828,7 @@
       visual.layout === "editorial-grid" ? "布局：将支持信息分区排列，保留一个最主要的行动入口。" : "布局：按任务顺序纵向排列，让主行动先被看到。",
       visual.typeScale === "expressive" ? "字体：突出标题层级，同时确保正文在目标设备上可读。" : "字体：保持克制层级，用字重和间距区分标题与正文。",
       visual.spacing === "compact" ? "间距：压缩次要区域的间距，避免让相邻操作过于拥挤。" : "间距：为主要任务留出呼吸空间，避免增加无关装饰。",
-      visual.colorSystem === "cool-contrast" ? "色彩：使用冷色强调关键行动，实际文字对比度需测量。" : "色彩：使用柔和中性色，实际文字对比度需测量。",
+      `色彩：${({ "cool-contrast": "冷色对比", "warm-neutral": "暖中性色", "earth-sage": "自然鼠尾草绿", "vivid-coral": "活力珊瑚色" })[visual.colorSystem] || "所选配色"}；文字对比度仍需实际测量。`,
     ];
   }
 
@@ -842,12 +844,17 @@
     const content = artifact.sharedContent;
     const phone = renderHomePhone(artifact, false, false, true);
     if (!prototypeTaskStarted && !prototypeDetail) return phone;
+    const steps = state.designPlan?.flow?.filter(Boolean) || [];
+    const isLastStep = prototypeTaskStep >= steps.length - 1;
     const detail = prototypeTaskStarted
-      ? { title: content.primaryAction, description: "这是模拟任务入口；不会提交真实数据或执行实际业务操作。" }
+      ? { title: content.primaryAction, description: steps[prototypeTaskStep] || "这是模拟任务入口；不会提交真实数据或执行实际业务操作。" }
       : prototypeDetail.type === "card"
         ? { title: content.supportingItems[prototypeDetail.index]?.label, description: content.supportingItems[prototypeDetail.index]?.value }
         : { title: content.navigation[prototypeDetail.index], description: "这是导航体验示例，具体页面与数据需要在后续产品设计中定义。" };
-    const panel = `<section class="phone-home"><article class="continue-card"><span>模拟体验</span><h3>${esc(detail.title)}</h3><p>${esc(detail.description)}</p><button type="button" data-action="experience-home">返回首页</button></article></section>`;
+    const progress = prototypeTaskStarted && steps.length ? `<p>模拟步骤 ${prototypeTaskStep + 1} / ${steps.length} · 不提交真实数据</p>` : "";
+    const next = prototypeTaskStarted && steps.length ? `<button type="button" data-action="${isLastStep ? "experience-home" : "experience-next"}">${isLastStep ? "结束体验并返回首页" : "下一步"}</button>` : `<button type="button" data-action="experience-home">返回首页</button>`;
+    const back = prototypeTaskStarted && prototypeTaskStep > 0 ? '<button type="button" data-action="experience-previous">上一步</button>' : "";
+    const panel = `<section class="phone-home"><article class="continue-card experience-step" aria-live="polite"><span>模拟体验</span><h3>${esc(detail.title)}</h3><p>${esc(detail.description)}</p>${progress}${next}${back}${!isLastStep && prototypeTaskStarted ? '<button type="button" data-action="experience-home">退出体验</button>' : ""}</article></section>`;
     return phone.replace(/<div class="prototype-screen">[\s\S]*?<\/div><nav aria-label="Prototype screen switcher">/, `<div class="prototype-screen">${panel}</div><nav aria-label="Prototype screen switcher">`);
   }
 
@@ -1093,20 +1100,23 @@
       const phone = document.querySelector(".accepted-phone .prototype-phone");
       const output = document.querySelector("#preview-measurement");
       if (!phone || !output) return;
-      const controls = [...phone.querySelectorAll("button:not(:disabled)")];
+      const controls = [...phone.querySelectorAll('button[data-action^="experience-"]:not(:disabled)')];
+      if (!controls.length) { output.textContent = "请先进入体验模式，再测量实际可操作的模拟控件；键盘焦点、空状态和错误状态仍需人工检查。"; return; }
       const small = controls.filter((control) => { const box = control.getBoundingClientRect(); return box.width < 24 || box.height < 24; });
       const luminance = (rgb) => { const values = rgb.map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2]; };
       const parseOpaque = (value) => { const match = value.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/); return match && (match[4] === undefined || Number(match[4]) === 1) ? match.slice(1, 4).map(Number) : null; };
       const actionControl = phone.querySelector('.continue-card > button:not(.selectable-title)');
       let contrast = "主按钮文字对比度无法自动测量（存在透明、渐变或无按钮），需人工检查";
       if (actionControl) { const style = getComputedStyle(actionControl); const fg = parseOpaque(style.color); const bg = style.backgroundImage === "none" ? parseOpaque(style.backgroundColor) : null; if (fg && bg && Number(style.opacity) === 1) { const a = luminance(fg), b = luminance(bg); const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); contrast = `主按钮文字与其纯色背景对比度约 ${ratio.toFixed(2)}:1${ratio >= 4.5 ? "（达到普通文字 4.5:1 参考值）" : "（低于普通文字 4.5:1 参考值，需检查）"}`; } }
-      output.textContent = `当前预览测得 ${controls.length} 个可操作控件，其中 ${small.length} 个宽或高小于 24 CSS 像素。${contrast}。不判断目标间距例外；其他文字、键盘操作和最终设备仍需单独验证。`;
+      output.textContent = `当前预览测得 ${controls.length} 个可操作控件，其中 ${small.length} 个宽或高小于 24 CSS 像素。${contrast}。不判断目标间距例外；其他文字、键盘焦点、空状态、错误状态、响应式布局和最终设备仍需单独验证。`;
     }
-    if (["toggle-experience", "experience-start", "experience-home", "experience-card", "experience-nav"].includes(action)) {
+    if (["toggle-experience", "experience-start", "experience-home", "experience-card", "experience-nav", "experience-next", "experience-previous"].includes(action)) {
       const previousForm = document.querySelector("#revision-form");
       const draft = previousForm ? { target: previousForm.elements.target.value, instruction: previousForm.elements.instruction.value } : null;
       if (action === "toggle-experience") { prototypeExperience = !prototypeExperience; prototypeTaskStarted = false; prototypeDetail = null; }
-      if (action === "experience-start") { prototypeTaskStarted = true; prototypeDetail = null; }
+      if (action === "experience-start") { prototypeTaskStarted = true; prototypeTaskStep = 0; prototypeDetail = null; }
+      if (action === "experience-next") prototypeTaskStep = Math.min(prototypeTaskStep + 1, Math.max(0, (state.designPlan?.flow?.length || 1) - 1));
+      if (action === "experience-previous") prototypeTaskStep = Math.max(0, prototypeTaskStep - 1);
       if (action === "experience-home") { prototypeTaskStarted = false; prototypeDetail = null; }
       if (action === "experience-card" || action === "experience-nav") {
         const index = Number(button.dataset.index);
@@ -1118,8 +1128,12 @@
       render();
       const nextForm = document.querySelector("#revision-form");
       if (draft && nextForm) { nextForm.elements.target.value = draft.target; nextForm.elements.instruction.value = draft.instruction; const feedback = document.querySelector("#selection-feedback"); if (feedback) feedback.textContent = `当前选择：${nextForm.elements.target.selectedOptions[0]?.textContent || "修改部分"}`; }
-      const focusAction = action === "toggle-experience" ? "toggle-experience" : action === "experience-home" ? "experience-start" : "experience-home";
-      document.querySelector(`[data-action="${focusAction}"]`)?.focus();
+      const focusSelector = action === "toggle-experience" ? '[data-action="toggle-experience"]'
+        : action === "experience-home" ? '[data-action="experience-start"]'
+        : action === "experience-nav" && Number(button.dataset.index) === 0 ? '[data-action="experience-nav"][data-index="0"]'
+        : ["experience-start", "experience-next", "experience-previous"].includes(action) ? '[data-action="experience-next"], [data-action="experience-home"]'
+        : '[data-action="experience-home"]';
+      document.querySelector(focusSelector)?.focus();
     }
     if (action === "select-part") {
       const form = document.querySelector("#revision-form");
