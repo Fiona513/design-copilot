@@ -1,0 +1,27 @@
+.env
+.env.*
+!.env.example
+node_modules/
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+
+# Build output and tool caches
+dist/
+build/
+coverage/
+.cache/
+.parcel-cache/
+.vite/
+.next/
+.vercel/
+
+# Operating-system and editor temporary files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.temp
+
+# Exclude the internal duplicate project export from this repository.
+/Design-Copilot-V2.1-Real-AI-Integration/

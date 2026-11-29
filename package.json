@@ -1,12 +1,12 @@
 {
-  "name": "design-copilot-v2-1-real-ai-integration",
-  "version": "2.1.0",
+  "name": "design-copilot-v3-phase-1-preserved-ui",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "Design Copilot V2.1 with a minimal OpenAI Responses API proxy and LocalDemo fallback.",
+  "description": "Design Copilot V3 Phase 1 added to the preserved V2.1 workspace template.",
   "scripts": {
     "start": "node server.mjs",
-    "check": "node --check app.js && node --check server.mjs && node --test tests/*.test.mjs",
+    "check": "node --check app.js && node --check v3-phase1.js && node --check server.mjs && node --test tests/*.test.mjs",
     "test": "node --test tests/*.test.mjs"
   },
   "engines": {

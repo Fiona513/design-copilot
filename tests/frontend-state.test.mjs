@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import vm from "node:vm";
 import { describe, test } from "node:test";
-import { projects, resultFor } from "./fixtures.mjs";
+import vm from "node:vm";
+import { projects } from "./fixtures.mjs";
 
-const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
+const appSource = await readFile(new URL("../v3-phase1.js", import.meta.url), "utf8");
 
 function classList() {
   const values = new Set();
   return {
-    add: (...items) => items.forEach((item) => values.add(item)),
-    remove: (...items) => items.forEach((item) => values.delete(item)),
     toggle(item, force) {
       if (force === true) values.add(item);
       else if (force === false) values.delete(item);
@@ -30,254 +28,422 @@ function element(extra = {}) {
     className: "",
     classList: classList(),
     dataset: {},
-    style: {},
-    value: "",
+    open: false,
     addEventListener() {},
     setAttribute() {},
     append() {},
-    appendChild() {},
-    insertAdjacentHTML(_position, html) { this.innerHTML += html; },
     remove() {},
-    focus() {},
     click() {},
     close() { this.open = false; },
     showModal() { this.open = true; },
-    matches() { return false; },
-    closest() { return null; },
+    insertAdjacentHTML(_position, html) { this.innerHTML += html; },
     ...extra,
   };
 }
 
-function makeStorage(seed = new Map()) {
+function makeStorage(seed = {}) {
+  const data = new Map(Object.entries(seed));
   return {
-    data: seed,
-    getItem(key) { return this.data.has(key) ? this.data.get(key) : null; },
-    setItem(key, value) { this.data.set(key, String(value)); },
-    removeItem(key) { this.data.delete(key); },
+    data,
+    getItem(key) { return data.has(key) ? data.get(key) : null; },
+    setItem(key, value) { data.set(key, String(value)); },
+    removeItem(key) { data.delete(key); },
   };
 }
 
-function response(status, body) {
-  return { ok: status >= 200 && status < 300, status, async json() { return body; } };
-}
-
-function abortError() {
-  const error = new Error("Aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-function makeHarness({ storage = makeStorage(), fetchMode = "model" } = {}) {
+function makeHarness({ storage = makeStorage(), fetchImpl = () => { throw new Error("Unexpected network request"); } } = {}) {
   const handlers = {};
-  const calls = [];
   const dom = {
     "#context-content": element(), "#canvas-content": element(), "#agent-content": element(), "#canvas-title": element(), "#canvas-eyebrow": element(), "#canvas-meta": element(), "#project-status": element(),
-    ".agent-state-text": element(), "#next-step-copy": element(), ".footer-primary": element(), ".terminate-task": element(), ".export-button": element(),
-    "#history-dialog": element(), "#history-list": element(), "#confirm-dialog": element(), ".mvp-toast": element(), ".provider-badge": element(),
+    ".provider-badge": element(), ".agent-state-text": element(), "#next-step-copy": element(), ".footer-primary": element(), ".terminate-task": element(), ".export-button": element(),
+    "#history-dialog": element(), "#history-list": element(), "#confirm-dialog": element(), ".mvp-toast": element(),
   };
-  const forms = {};
-  const standalone = {};
+  const steps = ["understand", "plan", "generate", "review"].map((stage) => element({ dataset: { stage } }));
   const document = {
     body: element(),
-    querySelector(selector) { return forms[selector] || standalone[selector] || dom[selector] || null; },
-    querySelectorAll(selector) {
-      if (selector === ".steps .step") return [element(), element(), element(), element()];
-      if (selector === ".steps em") return [element(), element(), element()];
-      return [];
-    },
+    querySelector(selector) { return dom[selector] || null; },
+    querySelectorAll(selector) { return selector === ".step" ? steps : []; },
     addEventListener(type, callback) { handlers[type] = callback; },
     createElement() { return element(); },
   };
-  class FakeFormData {
-    constructor(form) { this.values = form?._data || {}; }
-    get(key) { return this.values[key] ?? null; }
-  }
-
-  const fetchImpl = (url, options = {}) => {
-    const request = JSON.parse(options.body || "{}");
-    calls.push({ url, request });
-    if (options.signal?.aborted) return Promise.reject(abortError());
-    if (fetchMode === "failure") return Promise.resolve(response(503, { ok: false, error: { code: "AI_NOT_CONFIGURED", message: "No server key", retryable: false } }));
-    if (fetchMode === "pending") return new Promise((resolve, reject) => {
-      options.signal?.addEventListener("abort", () => reject(abortError()), { once: true });
-    });
-    const data = resultFor(request.operation, request.payload, request.artifactKind);
-    return Promise.resolve(response(200, { ok: true, data, meta: { provider: "openai", model: "gpt-5-mini-test", responseId: `front_${calls.length}`, attempts: 1 } }));
-  };
-
-  const window = { setTimeout(callback) { callback(); return 1; }, clearTimeout() {}, location: { reload() {} } };
+  const window = { setTimeout(callback) { callback(); return 1; }, clearTimeout() {} };
   const context = {
-    window, document, localStorage: storage, FormData: FakeFormData, navigator: {}, fetch: fetchImpl,
-    Blob, URL: { createObjectURL: () => "blob:test", revokeObjectURL() {} }, AbortController, Intl, Date, Math, JSON, console,
+    window,
+    document,
+    localStorage: storage,
+    navigator: {},
+    location: { href: "http://localhost/" },
+    fetch: fetchImpl,
+    FormData: class { constructor(form) { this.form = form; } getAll(name) { return this.form.values?.[name] || []; } },
+    FileReader: class { readAsDataURL() { this.result = "data:image/png;base64,aGVsbG8="; this.onload(); } },
+    Blob,
+    URL: { createObjectURL: () => "blob:test", revokeObjectURL() {} },
+    AbortController,
+    Date,
+    Math,
+    JSON,
+    console,
+    setTimeout: window.setTimeout,
+    clearTimeout: window.clearTimeout,
   };
   vm.createContext(context);
   vm.runInContext(appSource, context, { filename: "app.js" });
+  return { storage, debug: window.DesignCopilotV3Debug, dom, handlers };
+}
 
-  function setForm(selector, data) {
-    forms[selector] = element({
-      id: selector === '#acceptance-add' ? 'acceptance-add' : '',
-      dataset: { acceptanceId: data.acceptanceId },
-      _data: data,
-      elements: Object.fromEntries(Object.keys(data).map((key) => [key, { value: data[key] }])),
-      matches(target) { return target.split(',').map(item => item.trim()).includes(selector); },
-      querySelector() { return element(); },
+describe("Design Copilot V3 decision flow", () => {
+  const clickAction = (harness, action, data = {}) => harness.handlers.click({ target: { closest: () => ({ dataset: { action, ...data } }) } });
+
+  test("reference selection is explicit and old project results are ignored", async () => {
+    let resolveResponse;
+    const h = makeHarness({ fetchImpl: () => new Promise((resolve) => { resolveResponse = resolve; }) });
+    h.dom["#reference-status"] = element();
+    h.debug.createProject(projects.reading, true);
+    const initialNotes = h.debug.getState().designIntent.referenceNotes;
+    h.handlers.change({ target: { matches: (selector) => selector === "#reference-file", files: [{ name: "sample.png", type: "image/png", size: 100 }] } });
+    clickAction(h, "analyze-reference");
+    resolveResponse({ ok: true, json: async () => ({ ok: true, data: { colors: ["蓝色"], typography: [], layout: ["纵向"], limitations: ["未验证"] } }) });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.debug.getState().designIntent.referenceNotes, initialNotes);
+    h.handlers.change({ target: { matches: (selector) => selector === '#reference-form input[name="feature"]', checked: true, value: "色彩：蓝色" } });
+    const restored = makeHarness({ storage: h.storage });
+    assert.match(restored.dom["#context-content"].innerHTML, /色彩：蓝色/);
+    assert.match(restored.dom["#context-content"].innerHTML, /checked/);
+    assert.doesNotMatch(h.storage.getItem(h.debug.storageKeys.active), /data:image/);
+    h.handlers.submit({ preventDefault() {}, target: { id: "reference-form", values: { feature: ["色彩：蓝色"] } } });
+    const notes = h.debug.getState().designIntent.referenceNotes;
+    assert.match(notes, /色彩：蓝色/);
+    assert.doesNotMatch(notes, /纵向/);
+    h.handlers.change({ target: { matches: (selector) => selector === "#reference-file", files: [{ name: "other.png", type: "image/png", size: 100 }] } });
+    clickAction(h, "analyze-reference");
+    h.debug.createProject(projects.commerce, true);
+    resolveResponse({ ok: true, json: async () => ({ ok: true, data: { colors: ["过期结果"], typography: [], layout: [], limitations: ["未验证"] } }) });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.debug.getState().project.projectName, projects.commerce.projectName);
+    assert.doesNotMatch(h.dom["#context-content"].innerHTML, /过期结果/);
+  });
+
+  test("reference analysis finishing preserves the active revision draft", async () => {
+    let resolveResponse;
+    const h = makeHarness({ fetchImpl: () => new Promise((resolve) => { resolveResponse = resolve; }) });
+    h.dom["#reference-status"] = element();
+    h.debug.createProject(projects.reading, true);
+    await h.debug.generatePlan(); await h.debug.generateDirections(); await h.debug.selectDirection("direction-a");
+    const projectId = h.debug.getState().project.id;
+    let canvasHtml = "";
+    Object.defineProperty(h.dom["#canvas-content"], "innerHTML", {
+      get() { return canvasHtml; },
+      set(value) {
+        canvasHtml = value;
+        if (value.includes('id="revision-form"')) h.dom["#revision-form"] = { dataset: { projectId }, elements: { target: { value: "title", selectedOptions: [{ textContent: "首页标题" }] }, instruction: { value: "" } } };
+        else delete h.dom["#revision-form"];
+      },
+      configurable: true,
     });
-  }
-  function setElement(selector, data) { standalone[selector] = element(data); }
-  function submit(selector) {
-    assert.ok(forms[selector], `Missing mocked form ${selector}`);
-    handlers.submit({ target: forms[selector], preventDefault() {} });
-  }
-  function click(action, data = {}) {
-    const button = element({ dataset: { action, ...data }, closest(selector) { return selector === "[data-action]" ? this : null; } });
-    handlers.click({ target: button });
-  }
-  const debug = window.DesignCopilotDebug;
-  return { storage, calls, setForm, setElement, submit, click, state: debug.getState, history: debug.getHistory, wait: debug.waitForIdle, retryLLM: debug.retryWithLLM, retryLocal: debug.retryWithLocalDemo };
-}
+    h.dom["#revision-form"] = { dataset: { projectId }, elements: { target: { value: "cardText", selectedOptions: [{ textContent: "第一张卡片标题" }] }, instruction: { value: "保留草稿" } } };
+    h.handlers.change({ target: { matches: (selector) => selector === "#reference-file", files: [{ name: "sample.png", type: "image/png", size: 100 }] } });
+    clickAction(h, "analyze-reference");
+    resolveResponse({ ok: true, json: async () => ({ ok: true, data: { colors: ["蓝色"], typography: [], layout: [], limitations: ["未验证"] } }) });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.dom["#revision-form"].elements.target.value, "cardText");
+    assert.equal(h.dom["#revision-form"].elements.instruction.value, "保留草稿");
+  });
 
-function projectForm(project, preset = "adhd") {
-  return { preset, ...project };
-}
-
-function briefForm(state) {
-  return { goal: state.brief.goal, targetUser: state.brief.targetUser, productType: state.brief.productType, platform: state.brief.platform, mainProblem: state.brief.mainProblem, constraints: state.brief.constraints };
-}
-
-async function approveAndWait(harness, key) {
-  harness.click("approve-artifact", { key });
-  await harness.wait();
-}
-
-describe("browser task state with LLMProvider", () => {
-  test('human acceptance requires evidence, persists, and never silently follows prototype revisions', async () => {
+  test("creating or resetting projects discards late results and clears stale retry actions", async () => {
     const h = makeHarness();
-    h.setForm('#project-form', projectForm(projects.commerce, 'commerce')); h.submit('#project-form'); await h.wait();
-    h.setForm('#acceptance-add', { rule: 'Primary action is explicit', screen: 'Orders' }); h.submit('#acceptance-add');
-    const id = h.state().acceptance[0].id;
-    const verdict = { acceptanceId: id, status: 'met', note: '', before: 'Ambiguous', after: 'Explicit', issueId: '' };
-    h.setForm('.acceptance-item', verdict); h.submit('.acceptance-item');
-    assert.equal(h.state().acceptance[0].status, 'pending');
-    h.setForm('#brief-form', briefForm(h.state())); h.click('approve-brief'); await h.wait();
-    for (const key of ['userInsight', 'experiencePrinciples', 'userFlow', 'screenStructure']) await approveAndWait(h, key);
-    h.setForm('.acceptance-item', { ...verdict, note: 'Checked the primary action in Orders.' }); h.submit('.acceptance-item');
-    const first = h.state().acceptance[0]; assert.equal(first.status, 'met'); assert.equal(first.checks.length, 1);
-    assert.equal(makeHarness({ storage: h.storage }).state().acceptance[0].snapshot, first.snapshot);
-    h.click('regenerate', { key: 'prototypeV1' }); await h.wait();
-    const changed = h.state();
-    assert.notEqual(first.snapshot, JSON.stringify({ brief: changed.brief, context: changed.context, prototypes: changed.outputs.prototypes }));
-    assert.equal(changed.acceptance[0].checks.length, 1);
-    h.setForm('.acceptance-item', { ...verdict, note: 'Rechecked.', issueId: 'missing' }); h.submit('.acceptance-item');
-    assert.equal(h.state().acceptance[0].checks.length, 1);
+    h.debug.createProject(projects.reading, true);
+    const pending = h.debug.generatePlan();
+    h.debug.createProject(projects.commerce, true);
+    await pending;
+    assert.equal(h.debug.getState().project.projectName, projects.commerce.projectName);
+    assert.equal(h.debug.getState().designPlan, null);
+    assert.equal(h.debug.getState().status, "intent");
+    clickAction(h, "retry-ai");
+    assert.equal(h.debug.getState().runtime.isRunning, false);
+    const second = h.debug.generatePlan();
+    clickAction(h, "confirm-new");
+    await second;
+    assert.equal(h.debug.getState().project, null);
+    assert.equal(h.debug.getState().designPlan, null);
+    assert.equal(h.debug.getState().status, "create");
   });
-  test("ecommerce input completes unchanged Golden Path with Ask Agent, Regenerate, Apply Fix, Re-review, History and persistence", async () => {
-    const harness = makeHarness();
-    harness.setForm("#project-form", projectForm(projects.commerce, "commerce"));
-    harness.submit("#project-form");
-    await harness.wait();
-    let state = harness.state();
-    assert.equal(state.status, "brief-approval");
-    assert.equal(state.runtime.provider, "llm");
-    assert.match(state.brief.productType, /电商/);
 
-    harness.setForm("#brief-form", briefForm(state));
-    harness.click("approve-brief");
-    await harness.wait();
-    state = harness.state();
-    assert.equal(state.status, "user-insight");
-    assert.match(state.outputs.userInsight.goals[0], /异常订单/);
+  test("loading a historical project prevents pending candidates from another project attaching", async () => {
+    const h = makeHarness();
+    h.debug.createProject(projects.reading, true);
+    await h.debug.generatePlan(); await h.debug.generateDirections(); await h.debug.selectDirection("direction-a");
+    h.debug.completeTask();
+    const saved = JSON.parse(h.storage.getItem("design-copilot-v3-history"))[0];
+    h.debug.createProject(projects.commerce, true);
+    await h.debug.generatePlan(); await h.debug.generateDirections(); await h.debug.selectDirection("direction-a");
+    const pending = h.debug.previewRevision("title", "商城专用标题");
+    clickAction(h, "load-history", { id: saved.id });
+    await pending;
+    clickAction(h, "retry-ai");
+    assert.equal(h.debug.getState().project.projectName, projects.reading.projectName);
+    assert.equal(h.debug.getState().candidate, null);
+    assert.equal(h.debug.getState().status, "complete");
+    assert.deepEqual(h.debug.getState().currentVersion.artifact, saved.state.currentVersion.artifact);
+    assert.equal(h.debug.getState().runtime.isRunning, false);
+  });
 
-    const callsBeforeRevision = harness.calls.length;
-    harness.setElement("#revision-instruction", { value: "强调多人批量操作的权限边界" });
-    harness.click("submit-revision", { key: "userInsight" });
-    await harness.wait();
-    state = harness.state();
-    assert.match(state.outputs.userInsight.implications[0], /权限边界/);
-    assert.equal(harness.calls.length, callsBeforeRevision + 1);
-    assert.equal(harness.calls.at(-1).request.operation, "reviseArtifact");
+  test("undo and reload preserve monotonic version numbers and explicit parent identity", async () => {
+    const h = makeHarness();
+    h.debug.createProject(projects.reading, true);
+    await h.debug.generatePlan(); await h.debug.generateDirections(); await h.debug.selectDirection("direction-a");
+    const firstId = h.debug.getState().currentVersion.id;
+    await h.debug.previewRevision("title", "第一个标题"); await h.debug.applyCandidate();
+    await h.debug.undoAccepted();
+    const restored = makeHarness({ storage: h.storage });
+    await restored.debug.previewRevision("title", "第二个标题");
+    assert.match(restored.dom["#canvas-content"].innerHTML, /应用后才会生成 V3/);
+    await restored.debug.applyCandidate();
+    const s = restored.debug.getState();
+    assert.equal(JSON.stringify(s.acceptedVersions.map(v => v.number)), "[1,2,3]");
+    assert.equal(new Set(s.acceptedVersions.map(v => v.id)).size, 3);
+    assert.equal(s.currentVersion.parentVersionId, firstId);
+    assert.equal(s.currentVersion.basedOnVersion, 1);
+    assert.equal(s.decisions[0].versionId, s.currentVersion.id);
+    assert.equal(s.review.checkedVersionId, s.currentVersion.id);
+  });
 
-    const generationAfterRevision = state.outputs.userInsight.generation;
-    harness.click("regenerate", { key: "userInsight" });
-    await harness.wait();
-    state = harness.state();
-    assert.equal(state.outputs.userInsight.generation, generationAfterRevision + 1);
-    assert.equal(harness.calls.at(-1).request.operation, "generateInsights");
+  test("candidates based on another version or project cannot be applied", async () => {
+    const h = makeHarness();
+    h.debug.createProject(projects.reading, true);
+    await h.debug.generatePlan(); await h.debug.generateDirections(); await h.debug.selectDirection("direction-a");
+    await h.debug.previewRevision("title", "不可应用的标题");
+    const original = h.debug.getState();
+    for (const field of ["baseVersionId", "projectId"]) {
+      const altered = structuredClone(original);
+      altered.candidate[field] = "different-context";
+      h.storage.setItem("design-copilot-v3-active", JSON.stringify(altered));
+      const restored = makeHarness({ storage: h.storage });
+      await restored.debug.applyCandidate();
+      assert.deepEqual(restored.debug.getState().currentVersion, original.currentVersion);
+      assert.equal(restored.debug.getState().candidate, null);
+    }
+  });
 
-    await approveAndWait(harness, "userInsight");
-    await approveAndWait(harness, "experiencePrinciples");
-    await approveAndWait(harness, "userFlow");
-    await approveAndWait(harness, "screenStructure");
-    state = harness.state();
-    assert.equal(state.status, "prototype-v1");
-    assert.equal(state.outputs.prototypes.v1.ui.productLabel, "SELLER COMMAND CENTER");
+  test("legacy saved duplicate numbers acquire stable identities without losing artifacts", async () => {
+    const h = makeHarness();
+    h.debug.createProject(projects.reading, true);
+    await h.debug.generatePlan(); await h.debug.generateDirections(); await h.debug.selectDirection("direction-a");
+    await h.debug.previewRevision("title", "旧 V2"); await h.debug.applyCandidate();
+    const legacy = structuredClone(h.debug.getState());
+    const other = structuredClone(legacy.currentVersion);
+    other.artifact.sharedContent.title = "另一个旧 V2";
+    legacy.acceptedVersions.push(other);
+    delete legacy.versionSequence;
+    for (const v of [...legacy.acceptedVersions, ...legacy.undoStack, legacy.currentVersion]) delete v.id;
+    h.storage.setItem("design-copilot-v3-active", JSON.stringify(legacy));
+    const restored = makeHarness({ storage: h.storage });
+    assert.equal(new Set(restored.debug.getState().acceptedVersions.map(v => v.id)).size, 3);
+    assert.equal(restored.debug.getState().acceptedVersions[2].artifact.sharedContent.title, "另一个旧 V2");
+    await restored.debug.previewRevision("title", "新 V3"); await restored.debug.applyCandidate();
+    assert.equal(restored.debug.getState().currentVersion.number, 3);
+  });
 
-    await approveAndWait(harness, "prototypeV1");
-    state = harness.state();
-    assert.equal(state.status, "review-v1");
-    const openIssue = state.reviews[0].issues.find((issue) => issue.status === "open");
-    assert.match(openIssue.problem, /批量订单/);
+  test("intent edits invalidate checks and candidates, survive reload, and require fresh review before completion", async () => {
+    const storage = makeStorage();
+    const { debug } = makeHarness({ storage });
+    debug.createProject(projects.reading, true);
+    await debug.generatePlan();
+    await debug.generateDirections();
+    await debug.selectDirection("direction-b");
+    const accepted = debug.getState().currentVersion;
+    const reviewBefore = debug.getState().review;
+    debug.updateIntent({ ...debug.getState().designIntent });
+    assert.deepEqual(debug.getState().review, reviewBefore, "saving unchanged intent retains review");
+    await debug.previewRevision("title", "新的标题");
+    debug.updateIntent({ feeling: "更安静，减少视觉刺激" });
+    assert.equal(debug.getState().review, null);
+    assert.equal(debug.getState().candidate, null);
+    assert.equal(debug.getState().designPlan, null);
+    assert.deepEqual(debug.getState().currentVersion, accepted);
+    debug.completeTask();
+    assert.equal(debug.getState().status, "selected");
+    assert.equal(storage.getItem("design-copilot-v3-history"), null);
+    const restored = makeHarness({ storage });
+    assert.match(restored.dom["#canvas-content"].innerHTML, /设计意图已更新，需要重新复查/);
+    assert.equal(restored.debug.getState().reviewStale, true);
+    await restored.debug.reviewCurrent();
+    assert.equal(restored.debug.getState().reviewStale, false);
+    restored.debug.completeTask();
+    assert.equal(restored.debug.getState().status, "complete");
+    restored.debug.updateIntent({ mustKeep: "保留全部正文" });
+    assert.equal(restored.debug.getState().status, "selected");
+    assert.equal(restored.debug.getState().review, null);
+    assert.ok(JSON.parse(storage.getItem("design-copilot-v3-history"))[0].state.review, "completed history remains an immutable snapshot");
+  });
 
-    harness.click("apply-fix", { id: openIssue.id });
-    await harness.wait();
-    state = harness.state();
-    assert.equal(state.status, "prototype-v2");
-    assert.equal(state.outputs.prototypes.v1.settings.touchTarget, 40);
-    assert.equal(state.outputs.prototypes.v2.settings.touchTarget, 52);
-    assert.equal(state.iterations.length, 1);
+  test("intent edit cancels an in-flight old review and regenerates planning before selection", async () => {
+    const { debug } = makeHarness();
+    debug.createProject(projects.reading, true);
+    await debug.generatePlan();
+    await debug.generateDirections();
+    debug.updateIntent({ feeling: "宁静" });
+    assert.equal(debug.getState().status, "intent");
+    assert.equal(debug.getState().directions, null);
+    await debug.generatePlan();
+    await debug.generateDirections();
+    await debug.selectDirection("direction-a");
+    const pending = debug.reviewCurrent();
+    debug.updateIntent({ feeling: "更鲜明" });
+    await pending;
+    assert.equal(debug.getState().review, null, "late review must not overwrite invalidation");
+    assert.equal(debug.getState().runtime.isRunning, false);
+    debug.stopTask();
+    debug.updateIntent({ feeling: "安静" });
+    assert.equal(debug.getState().status, "stopped");
+    debug.resumeTask();
+    assert.equal(debug.getState().status, "selected");
+    assert.equal(debug.getState().review, null);
+  });
 
-    harness.click("rereview");
-    await harness.wait();
-    state = harness.state();
-    assert.equal(state.status, "review-v2");
-    assert.equal(state.reviews[1].issues.some((issue) => issue.status === "open"), false);
+  test("prototype task, cards and navigation are interactive simulations without changing the accepted version", async () => {
+    const h = makeHarness();
+    h.debug.createProject(projects.reading, true);
+    await h.debug.generatePlan();
+    await h.debug.generateDirections();
+    await h.debug.selectDirection("direction-a");
+    const before = h.debug.getState().currentVersion;
+    clickAction(h, "toggle-experience");
+    assert.match(h.dom["#canvas-content"].innerHTML, /data-action="experience-start"/);
+    assert.match(h.dom["#canvas-content"].innerHTML, /data-action="experience-card"/);
+    assert.match(h.dom["#canvas-content"].innerHTML, /data-action="experience-nav"/);
+    clickAction(h, "experience-card", { index: "0" });
+    assert.match(h.dom["#canvas-content"].innerHTML, /模拟体验/);
+    assert.match(h.dom["#canvas-content"].innerHTML, /data-action="experience-home"/);
+    clickAction(h, "experience-home");
+    clickAction(h, "experience-nav", { index: "1" });
+    assert.match(h.dom["#canvas-content"].innerHTML, /这是导航体验示例/);
+    assert.match(h.dom["#canvas-content"].innerHTML, /class="active" type="button" data-action="experience-nav" data-index="1" aria-current="page"/);
+    clickAction(h, "experience-nav", { index: "0" });
+    assert.match(h.dom["#canvas-content"].innerHTML, /data-action="experience-start"/);
+    assert.doesNotMatch(h.dom["#canvas-content"].innerHTML, /这是导航体验示例/);
+    clickAction(h, "experience-start");
+    assert.match(h.dom["#canvas-content"].innerHTML, /不会提交真实数据/);
+    assert.deepEqual(h.debug.getState().currentVersion, before);
+  });
 
-    harness.click("complete");
-    state = harness.state();
+  test("starting another project clears transient prototype navigation", async () => {
+    const h = makeHarness();
+    h.debug.createProject(projects.reading, true);
+    await h.debug.generatePlan();
+    await h.debug.generateDirections();
+    await h.debug.selectDirection("direction-a");
+    clickAction(h, "toggle-experience");
+    clickAction(h, "experience-nav", { index: "1" });
+    h.debug.createProject(projects.commerce, true);
+    await h.debug.generatePlan();
+    await h.debug.generateDirections();
+    await h.debug.selectDirection("direction-a");
+    assert.match(h.dom["#canvas-content"].innerHTML, /体验首页任务/);
+    assert.doesNotMatch(h.dom["#canvas-content"].innerHTML, /这是导航体验示例/);
+  });
+
+  test("unaccepted candidates do not change current version and title edits preserve navigation/body", async () => {
+    const harness = makeHarness({ storage: makeStorage({ "design-copilot-v2-active": "legacy-v2-state" }) });
+    const { debug } = harness;
+    debug.createProject(projects.reading, true);
+    debug.updateIntent({ feeling: "安静、可靠、没有惩罚感", referenceNotes: "以低认知负荷原则命名", mustKeep: "阅读位置、主行动和底部导航" });
+    await debug.generatePlan();
+    await debug.generateDirections();
+
+    let state = debug.getState();
+    assert.equal(state.status, "directions");
+    assert.equal(state.runtime.provider, "local-demo");
+    assert.equal(state.directions.directions.length, 2);
+    assert.notDeepEqual(state.directions.directions[0].visual, state.directions.directions[1].visual);
+    assert.equal(state.directions.sharedContent.title, "继续刚才的故事");
+
+    await debug.selectDirection("direction-a");
+    state = debug.getState();
+    const acceptedBefore = structuredClone(state.currentVersion.artifact);
+    assert.equal(state.currentVersion.number, 1);
+    assert.equal(state.review.items.some((item) => item.status === "open"), true);
+
+    await debug.previewRevision("title", "把标题改为“继续你的森林故事”");
+    state = debug.getState();
+    assert.equal(state.status, "candidate");
+    assert.deepEqual(state.currentVersion.artifact, acceptedBefore, "candidate preview must not mutate accepted artifact");
+    assert.equal(state.candidate.candidate.sharedContent.title, "继续你的森林故事");
+    assert.deepEqual(state.candidate.candidate.sharedContent.navigation, acceptedBefore.sharedContent.navigation);
+    assert.equal(state.candidate.candidate.sharedContent.subtitle, acceptedBefore.sharedContent.subtitle);
+    assert.equal(state.candidate.changes.length, 1);
+    assert.equal(state.candidate.changes[0].path, "sharedContent.title");
+
+    debug.discardCandidate();
+    state = debug.getState();
+    assert.equal(state.currentVersion.number, 1);
+    assert.deepEqual(state.currentVersion.artifact, acceptedBefore);
+  });
+
+  test("consecutive accepted revisions preserve earlier choices and completion reports open checks honestly", async () => {
+    const storage = makeStorage({ "design-copilot-v2-history": "legacy-history" });
+    const { debug } = makeHarness({ storage });
+    debug.createProject(projects.reading, true);
+    await debug.generatePlan();
+    await debug.generateDirections();
+    await debug.selectDirection("direction-a");
+
+    await debug.previewRevision("title", "继续你的森林故事");
+    await debug.applyCandidate();
+    let state = debug.getState();
+    assert.equal(state.currentVersion.number, 2);
+    assert.equal(state.currentVersion.artifact.sharedContent.title, "继续你的森林故事");
+    const navigationAfterTitle = structuredClone(state.currentVersion.artifact.sharedContent.navigation);
+
+    await debug.previewRevision("primaryAction", "从第 4 页继续");
+    await debug.applyCandidate();
+    state = debug.getState();
+    assert.equal(state.currentVersion.number, 3);
+    assert.equal(state.currentVersion.artifact.sharedContent.title, "继续你的森林故事", "second revision must keep first accepted revision");
+    assert.equal(state.currentVersion.artifact.sharedContent.primaryAction, "从第 4 页继续");
+    assert.deepEqual(state.currentVersion.artifact.sharedContent.navigation, navigationAfterTitle);
+    assert.equal(state.undoStack.length, 2);
+
+    debug.completeTask();
+    state = debug.getState();
+    const openCount = state.review.items.filter((item) => item.status === "open").length;
     assert.equal(state.status, "complete");
-    assert.equal(state.plan.every((step) => step.status === "completed"), true);
-    assert.equal(harness.history().length, 1);
-
-    const restored = makeHarness({ storage: harness.storage });
-    const restoredState = restored.state();
-    assert.equal(restoredState.status, "complete");
-    assert.equal(restoredState.runtime.isRunning, false);
-    assert.equal(restoredState.outputs.prototypes.v2.ui.productLabel, "SELLER COMMAND CENTER");
+    assert.ok(openCount > 0);
+    assert.match(state.events[0].detail, new RegExp(`仍有 ${openCount} 项未解决`));
+    assert.equal(storage.getItem("design-copilot-v2-history"), "legacy-history", "V2 storage must remain untouched");
+    assert.ok(storage.getItem("design-copilot-v3-history"));
   });
 
-  test("API failure falls back locally, exposes retry state, and can explicitly continue with LocalDemoProvider", async () => {
-    const harness = makeHarness({ fetchMode: "failure" });
-    harness.setForm("#project-form", projectForm(projects.commerce, "commerce"));
-    harness.submit("#project-form");
-    await harness.wait();
-    let state = harness.state();
-    assert.equal(state.runtime.provider, "local-demo");
-    assert.equal(state.runtime.providerWarning.code, "AI_NOT_CONFIGURED");
-    assert.match(state.brief.productType, /数字产品|电商|后台/);
-
-    await harness.retryLLM();
-    state = harness.state();
-    assert.equal(state.runtime.error.code, "AI_NOT_CONFIGURED");
-    assert.equal(state.runtime.provider, "local-demo");
-
-    await harness.retryLocal();
-    state = harness.state();
-    assert.equal(state.runtime.error, null);
-    assert.equal(state.runtime.provider, "local-demo");
-    assert.equal(state.runtime.providerWarning, null);
+  test("card candidate changes only the selected card and can be discarded or applied", async () => {
+    const { debug } = makeHarness();
+    debug.createProject(projects.reading, true);
+    await debug.generatePlan(); await debug.generateDirections(); await debug.selectDirection("direction-a");
+    const original = debug.getState().currentVersion.artifact;
+    await debug.previewRevision("cardText", "把卡片标题改为“阅读记录”");
+    let state = debug.getState();
+    assert.deepEqual(state.currentVersion.artifact, original);
+    assert.equal(state.candidate.candidate.sharedContent.supportingItems[0].label, "阅读记录");
+    assert.deepEqual(state.candidate.candidate.sharedContent.supportingItems.slice(1), original.sharedContent.supportingItems.slice(1));
+    assert.deepEqual(state.candidate.candidate.sharedContent.navigation, original.sharedContent.navigation);
+    debug.discardCandidate();
+    assert.deepEqual(debug.getState().currentVersion.artifact, original);
+    await debug.previewRevision("cardText", "把卡片标题改为“阅读记录”"); await debug.applyCandidate();
+    state = debug.getState();
+    assert.equal(state.currentVersion.artifact.sharedContent.supportingItems[0].label, "阅读记录");
+    assert.equal(state.currentVersion.artifact.sharedContent.title, original.sharedContent.title);
   });
 
-  test("Stop aborts an in-flight model request and blocks late state writes", async () => {
-    const harness = makeHarness({ fetchMode: "pending" });
-    harness.setForm("#project-form", projectForm(projects.reading));
-    harness.submit("#project-form");
-    await Promise.resolve();
-    await Promise.resolve();
-    assert.equal(harness.state().runtime.isRunning, true);
-    harness.click("stop");
-    await harness.wait();
-    const state = harness.state();
+  test("stop and resume preserve the V3 task without writing a late result", async () => {
+    const { debug } = makeHarness();
+    debug.createProject(projects.commerce, true);
+    await debug.generatePlan();
+    const before = debug.getState().designPlan;
+    debug.stopTask();
+    let state = debug.getState();
     assert.equal(state.status, "stopped");
-    assert.equal(state.brief, null);
-    assert.equal(state.runtime.isRunning, false);
+    assert.deepEqual(state.designPlan, before);
+    debug.resumeTask();
+    state = debug.getState();
+    assert.equal(state.status, "plan");
+    assert.deepEqual(state.designPlan, before);
   });
 });
